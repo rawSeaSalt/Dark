@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Signal Dark</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 4px;
+      height: 4px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.45);
+      pointer-events: none;
+    }
+    #hud {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      font-family: monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #ffcc66;
+      text-shadow: 1px 1px 2px #000000, -1px -1px 2px #000000, 0 0 4px #000000;
+      pointer-events: none;
+      user-select: none;
+    }
+    #flashlight-status {
+      color: #665522;
+      font-weight: bold;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="crosshair"></div>
+  <div id="hud">
+    <div>WASD: move | Mouse: look | F: flashlight | Click: lock mouse</div>
+    <div>Flashlight: <span id="flashlight-status">OFF</span></div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // Scene & Fog
+    const scene = new THREE.Scene();
+    const bgColor = 0x0a0a0c;
+    scene.background = new THREE.Color(bgColor);
+    scene.fog = new THREE.FogExp2(bgColor, 0.07);
+
+    // Camera
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 1.6, 0);
+    camera.rotation.order = 'YXZ';
+    scene.add(camera);
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0x1a1a20, 0.3);
+    scene.add(ambientLight);
+
+    // Outside sodium-yellow streetlight
+    const streetLightPos = new THREE.Vector3(10, 4, -14);
+    const streetLight = new THREE.PointLight(0xffaa33, 1.5, 22);
+    streetLight.position.copy(streetLightPos);
+    scene.add(streetLight);
+
+    const bulbGeo = new THREE.SphereGeometry(0.18, 12, 12);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffaa33 });
+    const bulbMesh = new THREE.Mesh(bulbGeo, bulbMat);
+    bulbMesh.position.copy(streetLightPos);
+    scene.add(bulbMesh);
+
+    // Flashlight attached to camera
+    const flashlight = new THREE.SpotLight(0xfff2cc, 3.0, 28, Math.PI / 7, 0.45, 1.2);
+    flashlight.position.set(0, 0, 0);
+    flashlight.target.position.set(0, 0, -1);
+    flashlight.visible = false;
+    camera.add(flashlight);
+    camera.add(flashlight.target);
+
+    // Materials
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x3a3a35, roughness: 0.95 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x2a2a26, roughness: 1.0 });
+
+    const wallThickness = 0.2;
+
+    function addBox(w, h, d, x, y, z, material) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.position.set(x, y, z);
+      scene.add(mesh);
+      return mesh;
+    }
+
+    // Main Room (8 wide x 3 tall x 8 deep, centered at origin)
+    // Floor & Ceiling
+    addBox(8, wallThickness, 8, 0, -wallThickness / 2, 0, floorMat);
+    addBox(8, wallThickness, 8, 0, 3 + wallThickness / 2, 0, wallMat);
+
+    // Back wall (z = -4), Left wall (x = -4), Right wall (x = 4)
+    addBox(8 + wallThickness * 2, 3, wallThickness, 0, 1.5, -4 - wallThickness / 2, wallMat);
+    addBox(wallThickness, 3, 8, -4 - wallThickness / 2, 1.5, 0, wallMat);
+    addBox(wallThickness, 3, 8, 4 + wallThickness / 2, 1.5, 0, wallMat);
+
+    // Front wall at z = +4 with 3m doorway gap in the middle (-1.5 to +1.5)
+    // Left segment: x from -4 to -1.5 (width 2.5, center -2.75)
+    addBox(2.5, 3, wallThickness, -2.75, 1.5, 4 + wallThickness / 2, wallMat);
+    // Right segment: x from 1.5 to 4 (width 2.5, center 2.75)
+    addBox(2.5, 3, wallThickness, 2.75, 1.5, 4 + wallThickness / 2, wallMat);
+    // Lintel above doorway: width 3, y from 2.3 to 3.0 (height 0.7, center 2.65)
+    addBox(3, 0.7, wallThickness, 0, 2.65, 4 + wallThickness / 2, wallMat);
+
+    // Hallway extending from z = 4 to z = 14 (2 wide x 3 tall x 10 long)
+    // Floor & Ceiling
+    addBox(2, wallThickness, 10, 0, -wallThickness / 2, 9, floorMat);
+    addBox(2, wallThickness, 10, 0, 3 + wallThickness / 2, 9, wallMat);
+    // Left wall (x = -1), Right wall (x = 1), End wall (z = 14)
+    addBox(wallThickness, 3, 10, -1 - wallThickness / 2, 1.5, 9, wallMat);
+    addBox(wallThickness, 3, 10, 1 + wallThickness / 2, 1.5, 9, wallMat);
+    addBox(2 + wallThickness * 2, 3, wallThickness, 0, 1.5, 14 + wallThickness / 2, wallMat);
+
+    // Cover props
+    addBox(1.2, 0.8, 1.2, 2.5, 0.4, -2, wallMat);
+    addBox(1.5, 0.6, 0.8, -2, 0.3, 1, wallMat);
+    addBox(1.0, 1.0, 1.0, 0.8, 0.5, 11, wallMat);
+
+    // Zombie
+    const zombieGeo = new THREE.BoxGeometry(0.6, 1.4, 0.6);
+    const zombieMat = new THREE.MeshStandardMaterial({ color: 0x6a1a1a, roughness: 0.9 });
+    const zombie = new THREE.Mesh(zombieGeo, zombieMat);
+    zombie.position.set(0, 0.7, 13);
+    scene.add(zombie);
+
+    // Controls & Input State
+    const keys = {
+      KeyW: false,
+      KeyA: false,
+      KeyS: false,
+      KeyD: false
+    };
+
+    let yaw = 0;
+    let pitch = 0;
+    const statusEl = document.getElementById('flashlight-status');
+
+    renderer.domElement.addEventListener('click', () => {
+      if (document.pointerLockElement !== renderer.domElement) {
+        renderer.domElement.requestPointerLock();
+      }
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement === renderer.domElement) {
+        yaw -= e.movementX * 0.002;
+        pitch -= e.movementY * 0.002;
+        pitch = Math.max(-1.4, Math.min(1.4, pitch));
+        camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code in keys) {
+        keys[e.code] = true;
+      }
+      if (e.code === 'KeyF' && !e.repeat) {
+        flashlight.visible = !flashlight.visible;
+        if (flashlight.visible) {
+          statusEl.textContent = 'ON';
+          statusEl.style.color = '#fff2aa';
+        } else {
+          statusEl.textContent = 'OFF';
+          statusEl.style.color = '#665522';
+        }
+      }
+    });
+
+    document.addEventListener('keyup', (e) => {
+      if (e.code in keys) {
+        keys[e.code] = false;
+      }
+    });
+
+    // Resize handling
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Animation Loop
+    const clock = new THREE.Clock();
+    const moveSpeed = 3.2;
+    const zombieSpeed = 1.3;
+    const forwardVec = new THREE.Vector3();
+    const rightVec = new THREE.Vector3();
+    const moveDir = new THREE.Vector3();
+    const toPlayerVec = new THREE.Vector3();
+    const lookTarget = new THREE.Vector3();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      // Player movement relative to yaw only
+      forwardVec.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+      rightVec.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      moveDir.set(0, 0, 0);
+
+      if (keys.KeyW) moveDir.add(forwardVec);
+      if (keys.KeyS) moveDir.sub(forwardVec);
+      if (keys.KeyD) moveDir.add(rightVec);
+      if (keys.KeyA) moveDir.sub(rightVec);
+
+      if (moveDir.lengthSq() > 0) {
+        moveDir.normalize().multiplyScalar(moveSpeed * dt);
+        camera.position.add(moveDir);
+      }
+      camera.position.y = 1.6;
+
+      // Zombie AI
+      if (flashlight.visible) {
+        const dist = zombie.position.distanceTo(camera.position);
+        if (dist < 14 && dist > 0.01) {
+          toPlayerVec.subVectors(camera.position, zombie.position);
+          toPlayerVec.y = 0;
+          if (toPlayerVec.lengthSq() > 0) {
+            toPlayerVec.normalize();
+            zombie.position.addScaledVector(toPlayerVec, zombieSpeed * dt);
+            zombie.position.y = 0.7;
+
+            lookTarget.set(camera.position.x, zombie.position.y, camera.position.z);
+            zombie.lookAt(lookTarget);
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
